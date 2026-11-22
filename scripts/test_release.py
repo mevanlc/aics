@@ -73,7 +73,7 @@ class ProjectTest(unittest.TestCase):
         Path("docs").mkdir()
         Path("docs/command-line.md").write_text("Command reference\n")
         Path("examples").mkdir()
-        Path("examples/log4rs.yaml").write_text("Logging example\n")
+        Path("examples/search.txt").write_text("widget --json example\n")
         patcher = mock.patch.object(release, "source_commit", return_value="a" * 40)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -138,7 +138,7 @@ class ProjectTest(unittest.TestCase):
                         "README.md",
                         "LICENSE",
                         "docs/command-line.md",
-                        "examples/log4rs.yaml",
+                        "examples/search.txt",
                     )
                 }
                 if "windows" in target:
@@ -182,7 +182,7 @@ class ProjectTest(unittest.TestCase):
                         "README.md",
                         "LICENSE",
                         "docs/command-line.md",
-                        "examples/log4rs.yaml",
+                        "examples/search.txt",
                     )
                 }
                 if suffix:
