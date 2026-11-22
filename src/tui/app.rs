@@ -153,7 +153,7 @@ struct ResumeErrorDialog {
 }
 
 #[derive(Debug, Clone)]
-struct ExternalCommand {
+pub struct ExternalCommand {
     program: String,
     args: Vec<String>,
     cwd: Option<PathBuf>,
@@ -282,7 +282,7 @@ pub struct PreviewRenderState {
 }
 
 #[derive(Debug)]
-enum AppExit {
+pub enum AppExit {
     Normal,
     Handoff(ExternalCommand),
 }
@@ -339,7 +339,7 @@ pub fn run_app(
     homes: AgentHomes,
     roots: SessionRoots,
     startup_warning: Option<String>,
-) -> Result<()> {
+) -> Result<AppExit> {
     let worker = SearchWorker::spawn(search_engine)?;
     let summary_worker = SummaryWorker::spawn()?;
     let mut app = App::new(
@@ -354,10 +354,7 @@ pub fn run_app(
     if let Some(warning) = startup_warning {
         app.statusline = Some(statusline::Entry::failed(warning));
     }
-    match app.run()? {
-        AppExit::Normal => Ok(()),
-        AppExit::Handoff(command) => execute_handoff(command),
-    }
+    app.run()
 }
 
 pub fn run_rules_preview_app(
@@ -368,7 +365,7 @@ pub fn run_rules_preview_app(
     homes: AgentHomes,
     roots: SessionRoots,
     startup_warning: Option<String>,
-) -> Result<()> {
+) -> Result<AppExit> {
     let summary_worker = SummaryWorker::spawn()?;
     let mut app = App::new_rules_preview(
         manager,
@@ -384,10 +381,7 @@ pub fn run_rules_preview_app(
             app.statusline = Some(statusline::Entry::failed(warning));
         }
     }
-    match app.run()? {
-        AppExit::Normal => Ok(()),
-        AppExit::Handoff(command) => execute_handoff(command),
-    }
+    app.run()
 }
 
 struct SearchWorker {
@@ -4669,36 +4663,29 @@ fn build_fork_in_cwd_command(
     Ok(command)
 }
 
-#[cfg(unix)]
-fn execute_handoff(command: ExternalCommand) -> Result<()> {
-    use std::os::unix::process::CommandExt;
+impl ExternalCommand {
+    pub fn execute(self) -> Result<()> {
+        let mut process = program_lookup::command(&self.program);
+        process.args(self.args).envs(self.env);
+        if let Some(cwd) = self.cwd {
+            process.current_dir(cwd);
+        }
 
-    let mut process = program_lookup::command(&command.program);
-    process.args(&command.args);
-    for (key, value) in &command.env {
-        process.env(key, value);
-    }
-    if let Some(cwd) = command.cwd {
-        process.current_dir(cwd);
-    }
-    let error = process.exec();
-    Err(error).with_context(|| format!("failed to exec {}", command.program))
-}
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
 
-#[cfg(not(unix))]
-fn execute_handoff(command: ExternalCommand) -> Result<()> {
-    let mut process = program_lookup::command(&command.program);
-    process.args(&command.args);
-    for (key, value) in &command.env {
-        process.env(key, value);
+            let error = process.exec();
+            Err(error).with_context(|| format!("failed to exec {}", self.program))
+        }
+        #[cfg(not(unix))]
+        {
+            let status = process
+                .status()
+                .with_context(|| format!("failed to spawn {}", self.program))?;
+            std::process::exit(status.code().unwrap_or(1));
+        }
     }
-    if let Some(cwd) = command.cwd {
-        process.current_dir(cwd);
-    }
-    let status = process
-        .status()
-        .with_context(|| format!("failed to spawn {}", command.program))?;
-    std::process::exit(status.code().unwrap_or(1));
 }
 
 #[cfg(test)]

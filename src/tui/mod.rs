@@ -23,4 +23,4 @@ pub mod util;
 pub mod viewer;
 mod viewer_exclusion;
 
-pub use app::{run_app, run_rules_preview_app};
+pub use app::{run_app, run_rules_preview_app, AppExit};

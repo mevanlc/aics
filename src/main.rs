@@ -27,7 +27,7 @@ use aics::rules::{
 use aics::scan::ResolvedPaths;
 use aics::settings::{DefaultFilter, DefaultFilterScope, DisplayOptions, LoadedSettings, Settings};
 use aics::tui::theme::{PaletteEntry, Theme};
-use aics::tui::{run_app, run_rules_preview_app};
+use aics::tui::{run_app, run_rules_preview_app, AppExit};
 use clap::builder::styling::{AnsiColor, Effects, Styles};
 
 fn clap_styles() -> Styles {
@@ -766,7 +766,7 @@ fn main() -> Result<()> {
                 sort: request.sort,
                 filters: rules_filters,
             };
-            return run_rules_preview_app(
+            let exit = run_rules_preview_app(
                 manager,
                 report,
                 initial_request,
@@ -774,7 +774,8 @@ fn main() -> Result<()> {
                 resolved_paths.homes,
                 resolved_paths.roots,
                 settings_warning,
-            );
+            )?;
+            return finish_tui(exit, logging);
         }
 
         print_report(&report, cli.json.is_some(), mode)?;
@@ -936,7 +937,7 @@ fn main() -> Result<()> {
     let mut settings = settings;
     settings.display_options = cli.display_options(settings.display_options);
 
-    run_app(
+    let exit = run_app(
         manager,
         search_engine,
         request,
@@ -944,7 +945,17 @@ fn main() -> Result<()> {
         resolved_paths.homes,
         resolved_paths.roots,
         settings_warning,
-    )
+    )?;
+    finish_tui(exit, logging)
+}
+
+fn finish_tui(exit: AppExit, logging: LoggingHandle) -> Result<()> {
+    // A handoff can replace or exit the process without running destructors.
+    drop(logging);
+    match exit {
+        AppExit::Normal => Ok(()),
+        AppExit::Handoff(command) => command.execute(),
+    }
 }
 
 /// Write each hit to `dir` as Markdown, listing the written paths on stdout so
