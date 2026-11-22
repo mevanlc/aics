@@ -1,7 +1,8 @@
 use std::{ops::Range, sync::LazyLock};
 
 use pulldown_cmark::{
-    CodeBlockKind, Event, HeadingLevel, Options as ParseOptions, Parser, Tag, TagEnd,
+    Alignment as MarkdownAlignment, CodeBlockKind, Event, HeadingLevel, OffsetIter,
+    Options as ParseOptions, Parser, Tag, TagEnd,
 };
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
@@ -12,6 +13,7 @@ use syntect::util::LinesWithEndings;
 
 use crate::search_query::extract_highlight_terms;
 use crate::tui::ansi::{push_origin, sanitize_with_origins, strip_terminal_escapes, TextOrigin};
+use crate::tui::text_layout::LayoutDocument;
 use crate::tui::theme::Theme;
 use crate::tui::util::{highlight_spans_with_terms, highlight_styled_spans};
 
@@ -54,14 +56,13 @@ pub fn render_markdown_message_with_headings(
     base_style: Style,
     highlight_query: Option<&str>,
 ) -> MarkdownRender {
-    let mut options = ParseOptions::empty();
-    options.insert(ParseOptions::ENABLE_STRIKETHROUGH);
-    options.insert(ParseOptions::ENABLE_TASKLISTS);
-    options.insert(ParseOptions::ENABLE_SUPERSCRIPT);
-    options.insert(ParseOptions::ENABLE_SUBSCRIPT);
+    MarkdownRenderer::new(theme, base_style, highlight_query).render(content, None)
+}
 
-    let parser = Parser::new_ext(content, options);
-    MarkdownRenderer::new(theme, base_style, highlight_query).render(parser, content)
+pub(super) fn render_help_markdown(content: &str, theme: &Theme, width: u16) -> Text<'static> {
+    MarkdownRenderer::new(theme, Style::default().fg(theme.text), None)
+        .render(content, Some(width))
+        .text
 }
 
 struct MarkdownRenderer<'a> {
@@ -118,9 +119,20 @@ impl<'a> MarkdownRenderer<'a> {
         }
     }
 
-    fn render<'b>(mut self, parser: Parser<'b>, content: &str) -> MarkdownRender {
-        for (event, range) in parser.into_offset_iter() {
-            self.handle_event(event, range, content);
+    fn render(mut self, content: &str, table_width: Option<u16>) -> MarkdownRender {
+        let mut options = ParseOptions::ENABLE_STRIKETHROUGH
+            | ParseOptions::ENABLE_TASKLISTS
+            | ParseOptions::ENABLE_SUPERSCRIPT
+            | ParseOptions::ENABLE_SUBSCRIPT;
+        options.set(ParseOptions::ENABLE_TABLES, table_width.is_some());
+        let mut events = Parser::new_ext(content, options).into_offset_iter();
+        while let Some((event, range)) = events.next() {
+            match (event, table_width) {
+                (Event::Start(Tag::Table(alignments)), Some(width)) => {
+                    self.push_table(&mut events, content, &alignments, width);
+                }
+                (event, _) => self.handle_event(event, range, content),
+            }
         }
 
         self.finish_line();
@@ -155,6 +167,48 @@ impl<'a> MarkdownRenderer<'a> {
             text: Text::from(self.lines),
             headings: self.headings,
             origins: self.origins,
+        }
+    }
+
+    fn push_table(
+        &mut self,
+        events: &mut OffsetIter<'_>,
+        content: &str,
+        alignments: &[MarkdownAlignment],
+        width: u16,
+    ) {
+        self.start_block();
+        let mut rows = Vec::new();
+        let mut cells = Vec::new();
+        let origins_before_table = self.origins.len();
+        for (event, range) in events {
+            match event {
+                Event::Start(Tag::TableHead) => {
+                    self.push_inline_style(Style::default().add_modifier(Modifier::BOLD));
+                }
+                Event::End(TagEnd::TableHead) => {
+                    self.pop_inline_style();
+                    rows.push(std::mem::take(&mut cells));
+                }
+                Event::End(TagEnd::TableRow) => rows.push(std::mem::take(&mut cells)),
+                Event::End(TagEnd::TableCell) => {
+                    cells.push(Line::from(std::mem::take(&mut self.current_line)));
+                }
+                Event::End(TagEnd::Table) => break,
+                _ => self.handle_event(event, range, content),
+            }
+        }
+        // Table layout wraps and interleaves cells. Help only uses the styled text.
+        self.origins.truncate(origins_before_table);
+        let border = Style::default().fg(self.theme.border);
+        for line in layout_table(rows, alignments, width, border) {
+            self.completed_bytes += line
+                .spans
+                .iter()
+                .map(|span| span.content.len())
+                .sum::<usize>()
+                + 1;
+            self.lines.push(line);
         }
     }
 
@@ -612,6 +666,89 @@ impl<'a> MarkdownRenderer<'a> {
         line.style = style;
         line
     }
+}
+
+fn layout_table(
+    rows: Vec<Vec<Line<'static>>>,
+    alignments: &[MarkdownAlignment],
+    width: u16,
+    border: Style,
+) -> Vec<Line<'static>> {
+    const MIN_COLUMN_WIDTH: usize = 11;
+    let separator = Span::styled(" │ ", border);
+    let count = alignments.len();
+    let mut available =
+        usize::from(width).saturating_sub(count.saturating_sub(1) * separator.width());
+    if available < count * MIN_COLUMN_WIDTH {
+        // Stack each row's cells when there is too little room for columns.
+        return rows
+            .into_iter()
+            .skip(1)
+            .flat_map(|row| row.into_iter().chain([Line::default()]))
+            .collect();
+    }
+
+    let widths: Vec<_> = (0..count)
+        .map(|column| {
+            let preferred = rows
+                .iter()
+                .filter_map(|row| row.get(column))
+                .map(Line::width)
+                .max()
+                .unwrap_or_default();
+            let reserve = (count - column - 1) * MIN_COLUMN_WIDTH;
+            let width = preferred.clamp(MIN_COLUMN_WIDTH, available - reserve);
+            available -= width;
+            width
+        })
+        .collect();
+    let mut lines = Vec::new();
+    for (index, row) in rows.into_iter().enumerate() {
+        let cells: Vec<_> = row
+            .into_iter()
+            .zip(&widths)
+            .map(|(cell, width)| {
+                LayoutDocument::new(&Text::from(cell), *width as u16)
+                    .text
+                    .lines
+            })
+            .collect();
+        let height = cells.iter().map(Vec::len).max().unwrap_or_default();
+        for line_index in 0..height {
+            let mut spans = Vec::new();
+            for (column, cell) in cells.iter().enumerate() {
+                if column > 0 {
+                    spans.push(separator.clone());
+                }
+                let line = cell.get(line_index);
+                let padding = widths[column].saturating_sub(line.map_or(0, Line::width));
+                let left = match alignments[column] {
+                    MarkdownAlignment::Center => padding / 2,
+                    MarkdownAlignment::Right => padding,
+                    _ => 0,
+                };
+                if left > 0 {
+                    spans.push(Span::raw(" ".repeat(left)));
+                }
+                if let Some(line) = line {
+                    spans.extend(line.spans.iter().cloned());
+                }
+                if column + 1 < cells.len() && padding > left {
+                    spans.push(Span::raw(" ".repeat(padding - left)));
+                }
+            }
+            lines.push(Line::from(spans));
+        }
+        if index == 0 {
+            let rule = widths
+                .iter()
+                .map(|width| "─".repeat(*width))
+                .collect::<Vec<_>>()
+                .join("─┼─");
+            lines.push(Line::from(Span::styled(rule, border)));
+        }
+    }
+    lines
 }
 
 /// Map a parser event to its own source interval. Parsing has already identified

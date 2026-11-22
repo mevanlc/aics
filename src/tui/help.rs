@@ -11,6 +11,7 @@ use ratatui_textarea::TextArea;
 use crate::ring_cursor::RingCursor;
 use crate::tui::keymap_hint::{self, KeymapHint};
 use crate::tui::layout;
+use crate::tui::markdown::render_help_markdown;
 use crate::tui::theme::Theme;
 use crate::tui::util::block_title;
 
@@ -20,36 +21,33 @@ const HELP_HINTS: [KeymapHint; 4] = [
     KeymapHint::new("↑↓", "move"),
     KeymapHint::new("Type", "filter"),
 ];
-const QUERY_HELP_HINTS: [KeymapHint; 3] = [
-    KeymapHint::new("Esc", "close"),
-    KeymapHint::new("Tab", "switch tab"),
-    KeymapHint::new("↑↓", "scroll"),
+const DETAIL_HINTS: [KeymapHint; 2] = [
+    KeymapHint::new("⇧↑↓", "scroll"),
+    KeymapHint::new("⇧PgUp/PgDn", "page"),
 ];
-const HELP_TABS: [HelpTab; 3] = [HelpTab::SessionList, HelpTab::Viewer, HelpTab::SearchQuery];
+const HELP_TABS: [HelpTab; 2] = [HelpTab::SessionList, HelpTab::Viewer];
 
-const PAGE_STEP: usize = 8;
-const MOUSE_SCROLL_STEP: isize = 3;
+const PAGE_STEP: i16 = 8;
+const MOUSE_SCROLL_STEP: i16 = 3;
 const LEFT_PANEL_PREFERRED_WIDTH: u16 = 36;
 const RIGHT_PANEL_MIN_CONTENT_WIDTH: u16 = 12;
 const RIGHT_PANEL_HORIZONTAL_CHROME: u16 = 3;
 const RIGHT_PANEL_MIN_WIDTH: u16 = RIGHT_PANEL_MIN_CONTENT_WIDTH + RIGHT_PANEL_HORIZONTAL_CHROME;
 const HELP_KEY_COLUMN_WIDTH: usize = 12;
 
+const SEARCH_HELP: &str = include_str!("help/search.md");
+
 const SESSION_LIST_ITEMS: [HelpItem; 23] = [
-    HelpItem::new(
-        "Type",
-        "filter sessions",
-        "Type in the main search box to filter sessions. Searches dispatch after a short debounce, and the committed query is reused when you open the full viewer.",
-    ),
+    HelpItem::new("Search", "filter sessions", SEARCH_HELP),
     HelpItem::new(
         "^L",
         "open this help",
-        "Open the contextual hotkey help for the session list screen. This tab is selected by default when help is opened from the main search screen.",
+        "Open help on the **Session List** tab. Type in the help filter to find a shortcut, or press `Tab` to switch to the **Viewer** tab.",
     ),
     HelpItem::new(
         "Esc",
         "clear query / quit",
-        "If the main query is not empty, Esc clears it and runs a fresh search. If the query is already empty, Esc exits the TUI.",
+        "Press `Esc` to clear the query and refresh the results. With an empty query, `Esc` exits AICS.",
     ),
     HelpItem::new(
         "↑↓",
@@ -59,32 +57,32 @@ const SESSION_LIST_ITEMS: [HelpItem; 23] = [
     HelpItem::new(
         "PgUp / PgDn",
         "page preview or list",
-        "When the preview pane is visible, Page Up and Page Down scroll the preview. If the preview is hidden, they move the result selection by one page.",
+        "`PgUp` and `PgDn` scroll the preview by one page. When the preview is hidden, they page through the session list.",
     ),
     HelpItem::new(
         "Home / End",
         "jump to top / bottom",
-        "When the preview pane is visible, Home jumps to the top of the preview and End jumps to the bottom. If the preview is hidden, they jump to the first or last result instead.",
+        "`Home` and `End` jump to the top and bottom of the preview. When the preview is hidden, they jump to the first and last sessions in the list.",
     ),
     HelpItem::new(
         "Enter",
         "open actions",
-        "Open the session actions menu for the selected result. From there you can view, export the complete session or only content visible under the active ^F display options, copy metadata, delete, resume, or fork the session.",
+        "Open the actions menu for the selected session to view, export, copy metadata, trash, resume, or fork it. Export can include the complete session or just the content shown by the `Ctrl+F` display options.",
     ),
     HelpItem::new(
         "^T / Enter d",
         "trash session",
-        "Move the selected session to AICS trash with ^T, or press Enter then d in the actions menu. In rules preview, ^T opens confirmation to process marked proposals. Trashing an item already in trash permanently deletes it.",
+        "Move the selected session to AICS trash with `Ctrl+T` or `Enter` followed by `d`. Trashing a session that's already in the trash permanently deletes it.\n\nIn rules preview, `Ctrl+T` opens confirmation for the marked proposals.",
     ),
     HelpItem::new(
         "^F",
         "filters",
-        "Open the filter modal to change search filters and preview/viewer display toggles. Enter applies the current modal values; ^S applies them and also saves them as startup defaults.",
+        "Change which sessions are searched and which parts of the conversation appear in the preview and viewer.\n\n- `Enter` applies your changes.\n- `Ctrl+S` applies and saves them as startup defaults.",
     ),
     HelpItem::new(
         "^G",
         "toggle scope",
-        "Toggle the Scope Filter between Global and Local/cwd, then rerun the current search with the new scope immediately.",
+        "Switch between **Global** and the **current working directory** and rerun the current search.",
     ),
     HelpItem::new(
         "^S",
@@ -94,7 +92,7 @@ const SESSION_LIST_ITEMS: [HelpItem; 23] = [
     HelpItem::new(
         "^R",
         "search history",
-        "Save the current query and open fuzzy-filtered search history, initially filtered by that query. Up/Down or ^P/^N selects, Enter recalls, and Esc cancels without changing the search. By default, 100 unique queries are retained after a 1-second dwell; configure history_save_count and history_save_dwell_ms in settings.json. History is disabled when the count is 0.",
+        "Save the current query and use it to filter your search history.\n\n- `↑` / `↓` or `Ctrl+P` / `Ctrl+N` selects a saved search.\n- `Enter` recalls it.\n- `Esc` returns to the current search.\n\nAICS keeps up to 100 unique queries by default and saves them automatically after a one-second pause. Configure `history_save_count` and `history_save_dwell_ms` in `settings.json`. Set the count to `0` to disable history.",
     ),
     HelpItem::new(
         "^V",
@@ -129,7 +127,7 @@ const SESSION_LIST_ITEMS: [HelpItem; 23] = [
     HelpItem::new(
         "Shift ← / →",
         "resize preview",
-        "Resize the preview pane width. Shift+Left moves the divider left; Shift+Right moves it right.",
+        "Move the preview divider with `Shift+←` and `Shift+→`.",
     ),
     HelpItem::new(
         "^C",
@@ -157,23 +155,23 @@ const VIEWER_ITEMS: [HelpItem; 27] = [
     HelpItem::new(
         "^T / Enter d",
         "trash session",
-        "Move the current session to AICS trash and close the viewer with ^T, or press Enter then d in the actions menu. Trashing an item already in trash permanently deletes it.",
+        "Move the current session to AICS trash and close the viewer with `Ctrl+T` or `Enter` followed by `d`. Trashing a session that's already in the trash permanently deletes it.",
     ),
     HelpItem::new("Left click", "select one block", "Select one whole message, tool event, summary, context, or metrics block. Clicking empty conversation space clears selection."),
-    HelpItem::new("Ctrl+click (+Alt)", "toggle block selection", "Ctrl-click or Alt+Ctrl-click adds or removes the clicked block and establishes the range anchor. The terminal must forward the modified mouse event; Alt-click alone is ignored."),
-    HelpItem::new("Shift+click (+Alt)", "select block range", "Shift-click or Alt+Shift-click replaces the selection with the inclusive range from the anchor. Repeated range clicks retain the anchor; without an anchor, select the clicked block. The terminal must forward the modified mouse event."),
-    HelpItem::new("Ctrl+Shift+click (+Alt)", "add block range", "Ctrl+Shift-click or Alt+Ctrl+Shift-click adds the inclusive anchored range to the selection, including offscreen blocks and skipping filtered-out blocks. The terminal must forward the modified mouse event."),
+    HelpItem::new("Ctrl+click (+Alt)", "toggle block selection", "`Ctrl+click` or `Alt+Ctrl+click` adds or removes a block and sets the range anchor. These shortcuts require your terminal to forward modified mouse events."),
+    HelpItem::new("Shift+click (+Alt)", "select block range", "`Shift+click` or `Alt+Shift+click` replaces the selection with the range from the anchor through the clicked block. Subsequent range clicks reuse the anchor. With no anchor, the clicked block is selected. These shortcuts require your terminal to forward modified mouse events."),
+    HelpItem::new("Ctrl+Shift+click (+Alt)", "add block range", "`Ctrl+Shift+click` or `Alt+Ctrl+Shift+click` adds all visible blocks from the anchor through the clicked block, including those offscreen. These shortcuts require your terminal to forward modified mouse events."),
     HelpItem::new("Alt+C", "copy selected blocks as Markdown", "Copy selected blocks in conversation order, preserving source Markdown and respecting display filters. The selection remains after copying."),
-    HelpItem::new("^F", "apply filters and return to viewer", "Apply or save filters and return to the same session. Blocks hidden by display filters are deselected. If search filters exclude the session, choose Close session or Keep session open; Keep is selected by default. Tab switches buttons, Enter executes, K keeps, C closes, Space/R toggles Remember my choice, and Esc keeps without remembering."),
+    HelpItem::new("^F", "apply filters and return to viewer", "Apply or save filters and return to the same session. Display filters deselect blocks they hide.\n\nIf search filters exclude the session, **Keep session open** is selected by default. Use `Tab` and `Enter` to make a choice, or press `K` to keep the session open or `C` to close it. `Space` or `R` toggles **Remember my choice**. `Esc` keeps the session open for now."),
     HelpItem::new(
         "^L",
         "open this help",
-        "Open the contextual hotkey help while the dedicated viewer is visible. The viewer tab is selected by default when help is opened from the viewer.",
+        "Open help on the **Viewer** tab. Type in the help filter to find a shortcut, or press `Tab` to switch to the **Session List** tab.",
     ),
     HelpItem::new(
         "Esc",
         "close viewer",
-        "Close the dedicated viewer and return to the session list. Esc no longer clears the viewer search field first.",
+        "Close the viewer and return to the session list.",
     ),
     HelpItem::new(
         "Enter",
@@ -183,7 +181,7 @@ const VIEWER_ITEMS: [HelpItem; 27] = [
     HelpItem::new(
         "Type",
         "edit Search or Find",
-        "Typing edits the focused box. Search uses the inherited Tantivy query and affects only this viewer. Find starts focused and searches readable displayed text; it is available only in the full viewer.",
+        "Start typing to edit the focused box.\n\n- **Search** starts with the current session-list query. Edits update this viewer's query highlights.\n- **Find** starts focused and searches the text displayed in the full viewer.",
     ),
     HelpItem::new(
         "^N",
@@ -198,12 +196,12 @@ const VIEWER_ITEMS: [HelpItem; 27] = [
     HelpItem::new(
         "^U / ^E",
         "edit line",
-        "Use readline-style editing in the focused box, such as Ctrl+U to clear backward and Ctrl+E to move to the end.",
+        "In the focused box, `Ctrl+U` clears back to the start of the line and `Ctrl+E` moves the cursor to the end.",
     ),
-    HelpItem::new("Tab / Shift+Tab", "switch Search and Find", "Switch the focused input box. Both highlight sets remain visible, and the focused box owns occurrence navigation and active highlighting. Clicking a box also focuses it."),
-    HelpItem::new("Alt+R", "toggle Find regex", "While Find is focused, toggle between literal Substring and Rust Regex modes. Clicking the Substring/Regex label in Find's title also toggles the mode. Regexes search logical newlines across lines and blocks, and zero-width occurrences can be navigated. Invalid patterns show an inline error and clear stale matches."),
-    HelpItem::new("Alt+I", "toggle Find case sensitivity", "Find starts with Unicode-aware case-insensitive matching. Alt+I toggles case sensitivity while Find is focused. Clicking the Ignore case/Case label in Find's title also toggles case sensitivity."),
-    HelpItem::new("(?j) / (?-j)", "Find jump while typing", "Leading (?j) enables jumping while typing and (?-j) disables it for this expression; consecutive directives use the last value. The default is configured in Settings. In Substring mode, quote a literal directive with a leading backslash; in Regex mode, escape its parentheses and question mark."),
+    HelpItem::new("Tab / Shift+Tab", "switch Search and Find", "Use `Tab`, `Shift+Tab`, or click a box to focus it. Both highlight sets stay visible. `Ctrl+N` and `Ctrl+P` navigate matches for the focused box."),
+    HelpItem::new("Alt+R", "toggle Find regex", "Switch between **Substring** and **Regex** with `Alt+R` while **Find** is focused, or click the mode label.\n\nFind uses Rust regex syntax. Matches can span lines and blocks or be zero-width. An invalid regex shows an error and clears previous Find highlights."),
+    HelpItem::new("Alt+I", "toggle Find case sensitivity", "**Find** ignores case by default. Toggle case sensitivity with `Alt+I` while **Find** is focused, or click the **Ignore case** / **Case** label."),
+    HelpItem::new("(?j) / (?-j)", "Find jump while typing", "Start a **Find** expression with `(?j)` to jump to matches as you type or `(?-j)` to keep the current scroll position. With multiple directives, the last one wins. Set the default in **Settings**.\n\nTo search for a leading directive literally, use `\\(?j)` in **Substring** mode or `\\(\\?j\\)` in **Regex** mode."),
     HelpItem::new(
         "Shift ↑",
         "jump to previous message/event",
@@ -255,7 +253,6 @@ const VIEWER_ITEMS: [HelpItem; 27] = [
 pub enum HelpTab {
     SessionList,
     Viewer,
-    SearchQuery,
 }
 
 impl HelpTab {
@@ -263,7 +260,6 @@ impl HelpTab {
         match self {
             Self::SessionList => "Session List",
             Self::Viewer => "Viewer",
-            Self::SearchQuery => "Search Query",
         }
     }
 
@@ -271,20 +267,14 @@ impl HelpTab {
         match self {
             Self::SessionList => "Session List Hotkeys",
             Self::Viewer => "Viewer Hotkeys",
-            Self::SearchQuery => "Search Query Help",
         }
     }
 
-    fn items(self) -> Option<&'static [HelpItem]> {
+    fn items(self) -> &'static [HelpItem] {
         match self {
-            Self::SessionList => Some(&SESSION_LIST_ITEMS),
-            Self::Viewer => Some(&VIEWER_ITEMS),
-            Self::SearchQuery => None,
+            Self::SessionList => &SESSION_LIST_ITEMS,
+            Self::Viewer => &VIEWER_ITEMS,
         }
-    }
-
-    fn is_hotkey_tab(self) -> bool {
-        self.items().is_some()
     }
 }
 
@@ -310,7 +300,7 @@ pub enum HelpOutcome {
 pub struct HelpModalState {
     tab: RingCursor<HelpTab>,
     selected: usize,
-    query_scroll: u16,
+    detail_scroll: u16,
     filter: TextArea<'static>,
 }
 
@@ -319,7 +309,7 @@ impl fmt::Debug for HelpModalState {
         f.debug_struct("HelpModalState")
             .field("tab", &self.tab)
             .field("selected", &self.selected)
-            .field("query_scroll", &self.query_scroll)
+            .field("detail_scroll", &self.detail_scroll)
             .field("filter", &self.filter_text())
             .finish()
     }
@@ -330,7 +320,7 @@ impl HelpModalState {
         Self {
             tab: help_tab_cursor(tab),
             selected: 0,
-            query_scroll: 0,
+            detail_scroll: 0,
             filter: build_filter_input(),
         }
     }
@@ -340,63 +330,39 @@ impl HelpModalState {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> HelpOutcome {
-        if !self.tab().is_hotkey_tab() {
-            return self.handle_query_help_key(key);
-        }
-
         match key.code {
-            KeyCode::Esc => {
-                if self.filter_text().is_empty() {
-                    HelpOutcome::Close
-                } else {
-                    self.clear_filter();
-                    HelpOutcome::Stay
-                }
+            KeyCode::Esc if self.filter_text().is_empty() => return HelpOutcome::Close,
+            KeyCode::Esc => self.clear_filter(),
+            KeyCode::Tab => self.switch_tab(true),
+            KeyCode::BackTab => self.switch_tab(false),
+            KeyCode::Up if key.modifiers == KeyModifiers::SHIFT => self.scroll_detail(-1),
+            KeyCode::Down if key.modifiers == KeyModifiers::SHIFT => self.scroll_detail(1),
+            KeyCode::PageUp if key.modifiers == KeyModifiers::SHIFT => {
+                self.scroll_detail(-PAGE_STEP)
             }
-            KeyCode::Tab => {
-                self.switch_tab(true);
-                HelpOutcome::Stay
-            }
-            KeyCode::BackTab => {
-                self.switch_tab(false);
-                HelpOutcome::Stay
+            KeyCode::PageDown if key.modifiers == KeyModifiers::SHIFT => {
+                self.scroll_detail(PAGE_STEP)
             }
             KeyCode::Up | KeyCode::Char('k') if key.modifiers.is_empty() => {
                 self.move_selection(-1);
-                HelpOutcome::Stay
             }
             KeyCode::Down | KeyCode::Char('j') if key.modifiers.is_empty() => {
                 self.move_selection(1);
-                HelpOutcome::Stay
             }
-            KeyCode::PageUp => {
-                self.move_selection(-(PAGE_STEP as isize));
-                HelpOutcome::Stay
-            }
-            KeyCode::PageDown => {
-                self.move_selection(PAGE_STEP as isize);
-                HelpOutcome::Stay
-            }
-            KeyCode::Home => {
-                self.selected = 0;
-                HelpOutcome::Stay
-            }
-            KeyCode::End => {
-                self.selected = self.filtered_items().len().saturating_sub(1);
-                HelpOutcome::Stay
-            }
-            KeyCode::Enter => HelpOutcome::Stay,
-            KeyCode::Char('m') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                HelpOutcome::Stay
-            }
+            KeyCode::PageUp => self.move_selection(-PAGE_STEP),
+            KeyCode::PageDown => self.move_selection(PAGE_STEP),
+            KeyCode::Home => self.select_item(0),
+            KeyCode::End => self.select_item(self.filtered_items().len().saturating_sub(1)),
+            KeyCode::Enter => {}
+            KeyCode::Char('m') if key.modifiers.contains(KeyModifiers::CONTROL) => {}
             _ => {
                 if self.filter.input(key) {
                     self.collapse_filter_to_single_line();
-                    self.selected = 0;
+                    self.select_item(0);
                 }
-                HelpOutcome::Stay
             }
         }
+        HelpOutcome::Stay
     }
 
     pub fn handle_mouse(
@@ -406,26 +372,27 @@ impl HelpModalState {
         column: u16,
         row: u16,
     ) -> HelpOutcome {
-        if !self.tab().is_hotkey_tab() {
-            return self.handle_query_help_mouse(area, kind, column, row);
-        }
-
-        let chunks = hotkey_left_chunks(area);
+        let [left_area, right_area] = split_help_columns(help_popup_area(area));
+        let [tabs, _, list, _] = hotkey_left_chunks(left_area);
         match kind {
             MouseEventKind::Down(MouseButton::Left) => {
-                if let Some(tab) = tab_at_position(chunks[0], column, row) {
+                if let Some(tab) = tab_at_position(tabs, column, row) {
                     self.select_tab(tab);
-                } else if let Some(index) = self.hotkey_index_at_position(chunks[2], column, row) {
-                    self.selected = index;
+                } else if let Some(index) = self.hotkey_index_at_position(list, column, row) {
+                    self.select_item(index);
                 }
             }
-            MouseEventKind::ScrollDown => {
-                if contains(chunks[2], column, row) {
-                    self.move_selection(MOUSE_SCROLL_STEP);
+            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
+                let delta = if kind == MouseEventKind::ScrollDown {
+                    MOUSE_SCROLL_STEP
+                } else {
+                    -MOUSE_SCROLL_STEP
+                };
+                if contains(right_area, column, row) {
+                    self.scroll_detail(delta);
+                } else if contains(list, column, row) {
+                    self.move_selection(delta);
                 }
-            }
-            MouseEventKind::ScrollUp if contains(chunks[2], column, row) => {
-                self.move_selection(-MOUSE_SCROLL_STEP);
             }
             _ => {}
         }
@@ -436,11 +403,6 @@ impl HelpModalState {
         let popup = help_popup_area(area);
         frame.render_widget(Clear, popup);
 
-        if !self.tab().is_hotkey_tab() {
-            self.render_query_help(frame, popup, theme);
-            return;
-        }
-
         let [left_area, right_area] = split_help_columns(popup);
 
         let left_block = Block::default()
@@ -448,17 +410,9 @@ impl HelpModalState {
             .border_type(BorderType::Rounded)
             .border_style(theme.border_style(true))
             .title(block_title(self.tab.current().title()));
-        frame.render_widget(left_block.clone(), left_area);
+        frame.render_widget(left_block, left_area);
 
-        let left_inner = padded_inner(left_area);
-        let left_chunks = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Length(3),
-            Constraint::Min(0),
-            Constraint::Length(2),
-        ])
-        .split(left_inner);
-
+        let left_chunks = hotkey_left_chunks(left_area);
         frame.render_widget(Paragraph::new(self.render_tabs(theme)), left_chunks[0]);
 
         self.configure_filter_widget(theme);
@@ -513,7 +467,8 @@ impl HelpModalState {
         ])
         .split(right_inner);
 
-        let title = if let Some(item) = filtered.get(self.selected) {
+        let item = filtered.get(self.selected);
+        let title = if let Some(item) = item {
             Line::from(vec![
                 Span::styled(
                     item.key,
@@ -544,120 +499,22 @@ impl HelpModalState {
             desc_chunks[1],
         );
 
-        let description = if let Some(item) = filtered.get(self.selected) {
-            format!(
-                "{}\n\nTip: the filter box supports readline-style editing shortcuts such as Ctrl+A, Ctrl+E, Ctrl+W, Alt+B, and Alt+F.",
-                item.detail
-            )
-        } else {
-            "No keys match the current filter.\n\nTip: press Esc once to clear the filter box, then Esc again to close help.".to_owned()
-        };
-        frame.render_widget(
-            Paragraph::new(Span::styled(description, Style::default().fg(theme.muted)))
-                .wrap(Wrap { trim: false }),
-            desc_chunks[2],
+        let description = item.map_or(
+            "Press `Esc` to clear the filter, then `Esc` again to close help.",
+            |item| item.detail,
         );
-    }
-
-    fn handle_query_help_key(&mut self, key: KeyEvent) -> HelpOutcome {
-        match key.code {
-            KeyCode::Esc => HelpOutcome::Close,
-            KeyCode::Tab => {
-                self.switch_tab(true);
-                HelpOutcome::Stay
-            }
-            KeyCode::BackTab => {
-                self.switch_tab(false);
-                HelpOutcome::Stay
-            }
-            KeyCode::Up | KeyCode::Char('k') if key.modifiers.is_empty() => {
-                self.query_scroll = self.query_scroll.saturating_sub(1);
-                HelpOutcome::Stay
-            }
-            KeyCode::Down | KeyCode::Char('j') if key.modifiers.is_empty() => {
-                self.query_scroll = self.query_scroll.saturating_add(1);
-                HelpOutcome::Stay
-            }
-            KeyCode::PageUp => {
-                self.query_scroll = self.query_scroll.saturating_sub(PAGE_STEP as u16);
-                HelpOutcome::Stay
-            }
-            KeyCode::PageDown => {
-                self.query_scroll = self.query_scroll.saturating_add(PAGE_STEP as u16);
-                HelpOutcome::Stay
-            }
-            KeyCode::Home => {
-                self.query_scroll = 0;
-                HelpOutcome::Stay
-            }
-            KeyCode::End => {
-                self.query_scroll = u16::MAX / 4;
-                HelpOutcome::Stay
-            }
-            KeyCode::Enter => HelpOutcome::Stay,
-            KeyCode::Char('m') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                HelpOutcome::Stay
-            }
-            _ => HelpOutcome::Stay,
-        }
-    }
-
-    fn handle_query_help_mouse(
-        &mut self,
-        area: Rect,
-        kind: MouseEventKind,
-        column: u16,
-        row: u16,
-    ) -> HelpOutcome {
-        let chunks = query_help_chunks(area);
-        match kind {
-            MouseEventKind::Down(MouseButton::Left) => {
-                if let Some(tab) = tab_at_position(chunks[0], column, row) {
-                    self.select_tab(tab);
-                }
-            }
-            MouseEventKind::ScrollDown => {
-                if contains(chunks[2], column, row) {
-                    self.query_scroll = self.query_scroll.saturating_add(MOUSE_SCROLL_STEP as u16);
-                }
-            }
-            MouseEventKind::ScrollUp if contains(chunks[2], column, row) => {
-                self.query_scroll = self.query_scroll.saturating_sub(MOUSE_SCROLL_STEP as u16);
-            }
-            _ => {}
-        }
-        HelpOutcome::Stay
-    }
-
-    fn render_query_help(&mut self, frame: &mut Frame, popup: Rect, theme: &Theme) {
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(theme.border_style(true))
-            .title(block_title(self.tab.current().title()));
-        frame.render_widget(block, popup);
-
-        let chunks = query_help_chunks_for_popup(popup);
-
-        frame.render_widget(Paragraph::new(self.render_tabs(theme)), chunks[0]);
-
-        let sep_width = chunks[1].width as usize;
-        frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                "─".repeat(sep_width),
-                Style::default().fg(theme.border),
-            ))),
-            chunks[1],
-        );
-
-        frame.render_widget(
-            Paragraph::new(search_query_help_lines(theme))
-                .style(Style::default().fg(theme.text))
-                .scroll((self.query_scroll, 0))
-                .wrap(Wrap { trim: false }),
-            chunks[2],
-        );
-        keymap_hint::render(frame, chunks[3], &QUERY_HELP_HINTS, theme, "");
+        let body = desc_chunks[2];
+        let paragraph = Paragraph::new(render_help_markdown(description, theme, body.width))
+            .wrap(Wrap { trim: false });
+        let rows = paragraph.line_count(body.width);
+        let show_hint = rows > usize::from(body.height) && body.height > 1;
+        let [body, hint] =
+            Layout::vertical([Constraint::Min(0), Constraint::Length(u16::from(show_hint))])
+                .areas(body);
+        let max_scroll = rows.saturating_sub(usize::from(body.height));
+        self.detail_scroll = usize::from(self.detail_scroll).min(max_scroll) as u16;
+        frame.render_widget(paragraph.scroll((self.detail_scroll, 0)), body);
+        keymap_hint::render(frame, hint, &DETAIL_HINTS, theme, "");
     }
 
     fn switch_tab(&mut self, forward: bool) {
@@ -666,25 +523,33 @@ impl HelpModalState {
         } else {
             self.tab.move_prev();
         }
-        self.selected = 0;
-        self.query_scroll = 0;
+        self.select_item(0);
     }
 
     fn select_tab(&mut self, tab: HelpTab) {
         if self.tab.set(&tab) {
-            self.selected = 0;
-            self.query_scroll = 0;
+            self.select_item(0);
         }
     }
 
-    fn move_selection(&mut self, delta: isize) {
-        let len = self.filtered_items().len();
-        if len == 0 {
-            self.selected = 0;
-            return;
+    fn select_item(&mut self, index: usize) {
+        self.selected = index;
+        self.detail_scroll = 0;
+    }
+
+    fn move_selection(&mut self, delta: i16) {
+        let last = self.filtered_items().len().saturating_sub(1);
+        let index = self
+            .selected
+            .saturating_add_signed(isize::from(delta))
+            .min(last);
+        if index != self.selected {
+            self.select_item(index);
         }
-        let max_index = len.saturating_sub(1) as isize;
-        self.selected = (self.selected as isize + delta).clamp(0, max_index) as usize;
+    }
+
+    fn scroll_detail(&mut self, delta: i16) {
+        self.detail_scroll = self.detail_scroll.saturating_add_signed(delta);
     }
 
     fn filtered_items(&self) -> Vec<&'static HelpItem> {
@@ -692,7 +557,6 @@ impl HelpModalState {
         self.tab
             .current()
             .items()
-            .unwrap_or_default()
             .iter()
             .filter(|item| {
                 filter.is_empty()
@@ -724,7 +588,7 @@ impl HelpModalState {
 
     fn clear_filter(&mut self) {
         self.filter = build_filter_input();
-        self.selected = 0;
+        self.select_item(0);
     }
 
     fn collapse_filter_to_single_line(&mut self) {
@@ -788,34 +652,14 @@ fn help_popup_area(area: Rect) -> Rect {
     layout::centered_rect(area, 80, 72)
 }
 
-fn hotkey_left_chunks(area: Rect) -> Vec<Rect> {
-    let popup = help_popup_area(area);
-    let [left_area, _] = split_help_columns(popup);
-    let left_inner = padded_inner(left_area);
+fn hotkey_left_chunks(left_area: Rect) -> [Rect; 4] {
     Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(3),
         Constraint::Min(0),
         Constraint::Length(2),
     ])
-    .split(left_inner)
-    .to_vec()
-}
-
-fn query_help_chunks(area: Rect) -> Vec<Rect> {
-    query_help_chunks_for_popup(help_popup_area(area))
-}
-
-fn query_help_chunks_for_popup(popup: Rect) -> Vec<Rect> {
-    let inner = padded_inner(popup);
-    Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(1),
-        Constraint::Min(0),
-        Constraint::Length(2),
-    ])
-    .split(inner)
-    .to_vec()
+    .areas(padded_inner(left_area))
 }
 
 fn tab_at_position(area: Rect, column: u16, row: u16) -> Option<HelpTab> {
@@ -850,65 +694,6 @@ fn help_tab_cursor(selected: HelpTab) -> RingCursor<HelpTab> {
     let mut cursor = RingCursor::new(HELP_TABS.to_vec());
     assert!(cursor.set(&selected));
     cursor
-}
-
-fn search_query_help_lines(theme: &Theme) -> Vec<Line<'static>> {
-    let heading = Style::default()
-        .fg(theme.accent)
-        .add_modifier(Modifier::BOLD);
-    let body = Style::default().fg(theme.text);
-    let muted = Style::default().fg(theme.muted);
-
-    search_query_help_text()
-        .lines()
-        .map(|line| {
-            if line.starts_with("## ") {
-                Line::from(Span::styled(line.trim_start_matches("## "), heading))
-            } else if line.starts_with("- ") {
-                Line::from(vec![
-                    Span::styled("  - ", muted),
-                    Span::styled(line.trim_start_matches("- "), body),
-                ])
-            } else if line.is_empty() {
-                Line::default()
-            } else {
-                Line::from(Span::styled(line, body))
-            }
-        })
-        .collect()
-}
-
-fn search_query_help_text() -> &'static str {
-    "## What AICS searches\n\
-- The query is trimmed before it is sent to the search engine.\n\
-- An empty query shows recent sessions instead of running a text query.\n\
-- Interactive queries default to Visible content, following the ^F Visibility toggles. Change Search content (v) in ^F; Enter applies it, ^S also saves it, and ^R resets it to Visible.\n\
-- All searches the full indexed content: custom thread title, first user/resume-preview text, and full parsed transcript. Queries use Tantivy's lenient QueryParser.\n\
-- Use user:TEXT for user-authored prompts and agent:TEXT for assistant prose, plaintext reasoning, and native session summaries/checkpoints. Agent search excludes system/developer and tool/MCP/skill traffic.\n\
-- Use toolcall:TEXT for readable tool names and inputs, and toolresult:TEXT for readable tool output. Opaque IDs, signatures, media, and internal metadata are excluded.\n\
-- Use dirs:PATH for directory-valued properties, files:PATH for file-valued properties, and paths:PATH for their union plus ambiguous file-or-directory properties. Path fields use a semantic allowlist, not filesystem existence or slash guessing.\n\
-- Use visible: to search content shown by the ^F Visibility toggles, hidden: for content they hide, or all: to ignore them. Modifiers override Search content temporarily; removing them restores the preference. Saving defaults saves the selector's value. These mutually exclusive modifiers can appear anywhere; explicit fields such as toolcall:TEXT always search their field. JSON/export default to All and ignore saved preferences.\n\
-- Antigravity directory rules follow AGENTS.md/CLAUDE.md; Claude task notifications and Antigravity task outcomes and errors follow Tool Results; polling/restart/hook notices follow Internal Context; worker messages and checkpoints follow Agent Replies. Unknown messages remain visible.\n\
-- Internal Context hides Claude-generated continuation summaries marked isCompactSummary, plus complete trailing memory citation footers in assistant messages while preserving reply text. Turn it on to inspect citations; Agent Replies must also be on. Quoted/code examples and malformed or non-footer blocks remain visible.\n\
-\n\
-## Query syntax\n\
-- Bare words are token searches. Tantivy's default tokenizer handles case and punctuation normalization.\n\
-- In unquoted terms, * matches zero or more characters within one indexed term, case-insensitively: cont*al matches continental and controversial; qui* matches quiet, quick, and quid; *s*on matches conversion and person. The whole term must match. Field restrictions work too, such as user:qui*.\n\
-- Multiple bare words are AND by default: rust serde means both terms must match.\n\
-- Use uppercase AND, OR, and NOT for explicit boolean logic. Lowercase and/or/not are ordinary words.\n\
-- Use parentheses to group boolean clauses, for example (rust OR go) parser.\n\
-- Use quotes for an exact phrase, for example \"vector db\".\n\
-- Use working_dir:TEXT or wd:TEXT to match a case-insensitive literal substring anywhere in the working-directory path; for example wd:ave7 matches jave7-dizzy, and wd:my/ja matches my/jave7. Quote text containing spaces.\n\
-- dirs:PATH, files:PATH, and paths:PATH match case-insensitive prefixes from any path-component boundary.\n\
-- Wrap a Tantivy term regex in < and >, optionally after a field name; for example wd:<.*codex/.*8ba3f7e.*>. Slashes need no escaping. Regexes match whole indexed terms, and \\> puts a literal > in the regex.\n\
-- AICS parses leniently, so malformed input should not open an error screen; Tantivy returns the usable parts it can parse.\n\
-\n\
-## AICS ranking and display\n\
-- Bare multi-word queries without explicit boolean operators get an extra quoted-phrase query boosted 5x, so exact adjacent wording ranks higher without making the phrase required.\n\
-- Sort: Time orders matching sessions by modified timestamp. Relevance uses Tantivy scores, then AICS applies a recency boost and timestamp tie-breaks.\n\
-- Filters still apply after text search: scope, agent, branch, dates, line count, derivation type, sub-agent, live-only, and trash settings can hide otherwise matching sessions.\n\
-- Snippets prefer Tantivy-selected fragments. If that is unavailable, AICS falls back to first user text, first message, then last message.\n\
-- Highlighting is AICS post-processing: query terms are extracted independently, uppercase boolean operators are not highlighted, and fallback snippets strip leading AGENTS.md/CLAUDE.md/environment boilerplate."
 }
 
 fn padded_inner(area: Rect) -> Rect {
@@ -961,12 +746,15 @@ fn help_item_summary_text(item: &HelpItem) -> String {
 mod tests {
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
     use ratatui::layout::Rect;
+    use ratatui::style::Modifier;
+
+    use crate::tui::{markdown::render_help_markdown, theme::Theme};
 
     use super::{
-        help_item_summary_text, hotkey_left_chunks, preferred_left_panel_width, query_help_chunks,
-        search_query_help_text, split_help_columns, tab_span, HelpItem, HelpModalState,
-        HelpOutcome, HelpTab, LEFT_PANEL_PREFERRED_WIDTH, RIGHT_PANEL_MIN_CONTENT_WIDTH,
-        RIGHT_PANEL_MIN_WIDTH,
+        help_item_summary_text, help_popup_area, hotkey_left_chunks, preferred_left_panel_width,
+        split_help_columns, tab_span, HelpItem, HelpModalState, HelpOutcome, HelpTab,
+        LEFT_PANEL_PREFERRED_WIDTH, RIGHT_PANEL_MIN_CONTENT_WIDTH, RIGHT_PANEL_MIN_WIDTH,
+        SEARCH_HELP,
     };
 
     #[test]
@@ -993,25 +781,22 @@ mod tests {
         help.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         assert_eq!(help.tab(), HelpTab::Viewer);
 
+        help.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(help.tab(), HelpTab::SessionList);
+
+        help.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
+        assert_eq!(help.tab(), HelpTab::Viewer);
+
         help.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
         assert_eq!(help.tab(), HelpTab::SessionList);
-    }
-
-    #[test]
-    fn tab_reaches_search_query_help() {
-        let mut help = HelpModalState::new(HelpTab::SessionList);
-
-        help.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
-        help.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
-
-        assert_eq!(help.tab(), HelpTab::SearchQuery);
     }
 
     #[test]
     fn clicking_help_tab_switches_tab() {
         let mut help = HelpModalState::new(HelpTab::SessionList);
         let area = Rect::new(0, 0, 120, 40);
-        let tabs = hotkey_left_chunks(area)[0];
+        let [left, _] = split_help_columns(help_popup_area(area));
+        let tabs = hotkey_left_chunks(left)[0];
         let (start, _) = tab_span(tabs, HelpTab::Viewer).expect("viewer tab span");
 
         help.handle_mouse(area, MouseEventKind::Down(MouseButton::Left), start, tabs.y);
@@ -1024,7 +809,8 @@ mod tests {
     fn clicking_help_item_selects_visible_row() {
         let mut help = HelpModalState::new(HelpTab::SessionList);
         let area = Rect::new(0, 0, 120, 40);
-        let list = hotkey_left_chunks(area)[2];
+        let [left, _] = split_help_columns(help_popup_area(area));
+        let list = hotkey_left_chunks(left)[2];
 
         help.handle_mouse(
             area,
@@ -1037,52 +823,69 @@ mod tests {
     }
 
     #[test]
-    fn mouse_scrolls_search_query_help() {
-        let mut help = HelpModalState::new(HelpTab::SearchQuery);
+    fn scroll_details_without_moving_selection() {
+        let mut help = HelpModalState::new(HelpTab::SessionList);
         let area = Rect::new(0, 0, 120, 40);
-        let content = query_help_chunks(area)[2];
+        let [_, right] = split_help_columns(help_popup_area(area));
 
-        help.handle_mouse(area, MouseEventKind::ScrollDown, content.x, content.y);
-        assert_eq!(help.query_scroll, 3);
+        help.handle_mouse(area, MouseEventKind::ScrollDown, right.x, right.y);
+        assert_eq!(help.detail_scroll, 3);
 
-        help.handle_mouse(area, MouseEventKind::ScrollUp, content.x, content.y);
-        assert_eq!(help.query_scroll, 0);
+        help.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT));
+        assert_eq!(help.detail_scroll, 4);
+        assert_eq!(help.selected, 0);
+
+        help.handle_mouse(area, MouseEventKind::ScrollUp, right.x, right.y);
+        assert_eq!(help.detail_scroll, 1);
+
+        help.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(help.selected, 1);
+        assert_eq!(help.detail_scroll, 0);
     }
 
     #[test]
-    fn search_query_help_ignores_filter_typing() {
-        let mut help = HelpModalState::new(HelpTab::SearchQuery);
+    fn search_help_is_the_first_topic_and_matches_modifier_filters() {
+        let mut help = HelpModalState::new(HelpTab::SessionList);
+        assert_eq!(help.filtered_items()[help.selected].key, "Search");
 
-        help.handle_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
+        for ch in "wd:".chars() {
+            help.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
 
-        assert_eq!(help.tab(), HelpTab::SearchQuery);
-        assert_eq!(help.filter_text(), "");
-        assert!(help.filtered_items().is_empty());
+        assert_eq!(help.filtered_items().len(), 1);
+        assert_eq!(help.filtered_items()[help.selected].key, "Search");
     }
 
     #[test]
-    fn search_query_help_mentions_aics_processing() {
-        let text = search_query_help_text();
-
-        assert!(text.contains("Tantivy's lenient QueryParser"));
-        assert!(text.contains("custom thread title"));
-        assert!(text.contains("first user/resume-preview text"));
-        assert!(text.contains("full parsed transcript"));
-        assert!(text.contains("wd:my/ja"));
-        assert!(text.contains("user:TEXT"));
-        assert!(text.contains("agent:TEXT"));
-        assert!(text.contains("toolcall:TEXT"));
-        assert!(text.contains("toolresult:TEXT"));
-        assert!(text.contains("visible:"));
-        assert!(text.contains("hidden:"));
-        assert!(text.contains("all:"));
-        assert!(text.contains("dirs:PATH"));
-        assert!(text.contains("files:PATH"));
-        assert!(text.contains("paths:PATH"));
-        assert!(text.contains("wd:<.*codex/.*8ba3f7e.*>"));
-        assert!(text.contains("boosted 5x"));
-        assert!(text.contains("recency boost"));
-        assert!(text.contains("AGENTS.md/CLAUDE.md/environment boilerplate"));
+    fn search_help_renders_headings_and_modifiers_at_different_widths() {
+        let theme = Theme::default();
+        for width in [13, 26, 58] {
+            let text = render_help_markdown(SEARCH_HELP, &theme, width);
+            for heading in ["The Basics", "Search modifiers", "Additional information"] {
+                assert!(text.lines.iter().flat_map(|line| &line.spans).any(|span| {
+                    span.content == heading && span.style.add_modifier.contains(Modifier::BOLD)
+                }));
+            }
+            for prefix in [
+                "wd:",
+                "user:",
+                "agent:",
+                "toolcall:",
+                "toolresult:",
+                "dirs:",
+                "files:",
+                "paths:",
+                "visible:",
+                "hidden:",
+                "all:",
+            ] {
+                assert!(text.lines.iter().any(|line| {
+                    line.spans.first().is_some_and(|span| {
+                        span.content == prefix && span.style.fg == Some(theme.highlight)
+                    }) && (width == 13 || line.width() <= usize::from(width))
+                }));
+            }
+        }
     }
 
     #[test]

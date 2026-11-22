@@ -1,7 +1,10 @@
 # TUI keybindings
 
-Press `Ctrl+L` from the session list to open the contextual help. The help modal
-is searchable and includes separate Session List, Viewer, and Search Query tabs.
+Press `Ctrl+L` to open help on the current screen's tab. The **Search** entry at
+the top of **Session List** explains query syntax and modifiers. Type to filter
+the entries, use `Tab` to switch tabs, and scroll longer descriptions with
+`Shift+↑` / `Shift+↓`, `Shift+PgUp` / `Shift+PgDn`, or the mouse wheel over the
+description.
 
 In the tables below, `^` means Ctrl.
 
