@@ -215,12 +215,47 @@ pub fn relative_time(modified_ts: u64) -> String {
         60..=3_599 => format!("{}m", age / 60),
         3_600..=86_399 => format!("{}h", age / 3_600),
         86_400..=2_592_000 => format!("{}d", age / 86_400),
-        _ => Local
-            .timestamp_opt(modified_ts as i64, 0)
-            .single()
-            .map(|time| time.format("%Y-%m-%d").to_string())
-            .unwrap_or_else(|| modified_ts.to_string()),
+        _ => format_local_date(modified_ts),
     }
+}
+
+pub fn card_relative_time(modified_ts: u64, now: u64) -> String {
+    const MINUTE: u64 = 60;
+    const HOUR: u64 = 60 * MINUTE;
+    const DAY: u64 = 24 * HOUR;
+    const WEEK: u64 = 7 * DAY;
+
+    let age = now.abs_diff(modified_ts);
+    let mut label = match age {
+        age if age < MINUTE => format!("{age}s"),
+        age if age < 30 * MINUTE => format_age_parts(age / MINUTE, 'm', age % MINUTE, 's'),
+        age if age < HOUR => format!("{}m", age / MINUTE),
+        age if age < 12 * HOUR => format_age_parts(age / HOUR, 'h', age % HOUR / MINUTE, 'm'),
+        age if age < DAY => format!("{}h", age / HOUR),
+        age if age < WEEK => format_age_parts(age / DAY, 'd', age % DAY / HOUR, 'h'),
+        age if age < 8 * WEEK => format_age_parts(age / WEEK, 'w', age % WEEK / DAY, 'd'),
+        _ => format_local_date(modified_ts),
+    };
+    if modified_ts > now {
+        label.push_str(" (future)");
+    }
+    label
+}
+
+fn format_age_parts(major: u64, major_unit: char, minor: u64, minor_unit: char) -> String {
+    if minor == 0 {
+        format!("{major}{major_unit}")
+    } else {
+        format!("{major}{major_unit} {minor}{minor_unit}")
+    }
+}
+
+fn format_local_date(timestamp: u64) -> String {
+    i64::try_from(timestamp)
+        .ok()
+        .and_then(|timestamp| Local.timestamp_opt(timestamp, 0).single())
+        .map(|time| time.format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|| timestamp.to_string())
 }
 
 pub fn role_label(role: MessageRole) -> &'static str {
@@ -608,6 +643,7 @@ fn discover_home_dir() -> Option<PathBuf> {
 mod tests {
     use std::path::{Path, PathBuf};
 
+    use chrono::{Local, TimeZone};
     use ratatui::backend::TestBackend;
     use ratatui::style::{Color, Style};
     use ratatui::text::{Line, Span};
@@ -618,15 +654,54 @@ mod tests {
     use ratatui::text::Text;
 
     use super::{
-        abbreviate_home_path_with, block_title, bottom_border_session_id, highlight_spans,
-        highlight_styled_spans, list_title, parse_highlighted_html, right_block_title,
-        session_display_title, sticky_header_for_scroll, sticky_rows_from_line_markers,
-        top_border_session_name, truncate_plain, truncate_with_ellipsis, wrapped_text_height,
-        FullLineBackgroundParagraph, StickyHeader, StickyLineMarker,
+        abbreviate_home_path_with, block_title, bottom_border_session_id, card_relative_time,
+        highlight_spans, highlight_styled_spans, list_title, parse_highlighted_html,
+        right_block_title, session_display_title, sticky_header_for_scroll,
+        sticky_rows_from_line_markers, top_border_session_name, truncate_plain,
+        truncate_with_ellipsis, wrapped_text_height, FullLineBackgroundParagraph, StickyHeader,
+        StickyLineMarker,
     };
     use crate::index::{SearchHit, StoredSession};
     use crate::parse::{Agent, DerivationType};
     use crate::tui::theme::Theme;
+
+    #[test]
+    fn card_relative_time_respects_cutoffs_and_truncates_units() {
+        let modified_ts = Local
+            .with_ymd_and_hms(2026, 10, 1, 12, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp() as u64;
+        for (age, expected) in [
+            (0, "0s"),
+            (59, "59s"),
+            (60, "1m"),
+            (301, "5m 1s"),
+            (1_799, "29m 59s"),
+            (1_800, "30m"),
+            (3_599, "59m"),
+            (3_600, "1h"),
+            (43_199, "11h 59m"),
+            (43_200, "12h"),
+            (86_399, "23h"),
+            (86_400, "1d"),
+            (604_799, "6d 23h"),
+            (604_800, "1w"),
+            (4_838_399, "7w 6d"),
+            (4_838_400, "2026-10-01"),
+        ] {
+            assert_eq!(card_relative_time(modified_ts, modified_ts + age), expected);
+        }
+
+        assert_eq!(
+            card_relative_time(modified_ts, modified_ts - 301),
+            "5m 1s (future)"
+        );
+        assert_eq!(
+            card_relative_time(modified_ts, modified_ts - 4_838_400),
+            "2026-10-01 (future)"
+        );
+    }
 
     #[test]
     fn highlight_parser_handles_literal_angle_brackets() {

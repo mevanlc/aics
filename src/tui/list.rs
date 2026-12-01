@@ -1,3 +1,4 @@
+use chrono::Utc;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -10,8 +11,8 @@ use crate::index::SearchHit;
 use crate::tui::app::App;
 use crate::tui::theme::Theme;
 use crate::tui::util::{
-    agent_badge, block_title, bottom_border_session_id, format_line_count, list_title,
-    relative_time, top_border_session_name, truncate_plain, truncate_with_ellipsis,
+    agent_badge, block_title, bottom_border_session_id, card_relative_time, format_line_count,
+    list_title, top_border_session_name, truncate_plain, truncate_with_ellipsis,
 };
 
 fn card_height(snippet_line_count: usize, separator: &str, extra_row_count: usize) -> usize {
@@ -104,12 +105,13 @@ pub fn render(
         let (visible_hits, selected_within) = app.list_window(visible_slots);
         let visible_hits = visible_hits.to_vec();
         let content_width = area.width.saturating_sub(3) as usize;
+        let now = Utc::now().timestamp().max(0) as u64;
         if compact {
             visible_hits
                 .iter()
                 .enumerate()
                 .map(|(i, hit)| {
-                    render_item_compact(hit, theme, content_width, selected_within == Some(i))
+                    render_item_compact(hit, theme, content_width, selected_within == Some(i), now)
                 })
                 .collect::<Vec<_>>()
         } else {
@@ -136,6 +138,7 @@ pub fn render(
                         selected: selected_within == Some(i),
                         separator: item_separator,
                         snippet_line_count: options.snippet_line_count,
+                        now,
                     };
                     render_item(
                         hit,
@@ -231,6 +234,7 @@ struct RenderItemContext<'a> {
     selected: bool,
     separator: &'a str,
     snippet_line_count: usize,
+    now: u64,
 }
 
 fn render_item(
@@ -251,7 +255,7 @@ fn render_item(
     let meta_prefix = format!("{{{badge}}}");
     let mut meta_suffix = format!(
         " · {} · {}",
-        relative_time(hit.session.modified_ts),
+        card_relative_time(hit.session.modified_ts, render_ctx.now),
         format_line_count(hit.session.lines)
     );
     if hit.is_live {
@@ -501,11 +505,12 @@ fn render_item_compact(
     theme: &Theme,
     width: usize,
     selected: bool,
+    now: u64,
 ) -> ListItem<'static> {
     let chevron = if selected { "⟩" } else { " " };
     let item_width = width.saturating_sub(1);
     let (badge, badge_color) = agent_badge(hit.session.agent, theme);
-    let time = relative_time(hit.session.modified_ts);
+    let time = card_relative_time(hit.session.modified_ts, now);
     let prefix = format!("{{{badge}}} {time} ");
     let prefix_width = UnicodeWidthStr::width(prefix.as_str());
     let title_budget = item_width.saturating_sub(prefix_width);
@@ -900,6 +905,7 @@ mod tests {
             selected: false,
             separator: "·",
             snippet_line_count: 0,
+            now: 0,
         };
         let item = render_item(&hit, plain_snippet(""), None, None, None, &render_ctx);
         let backend = TestBackend::new(32, 2);
@@ -959,6 +965,7 @@ mod tests {
             selected: true,
             separator: "·",
             snippet_line_count: 0,
+            now: 0,
         };
         let item = render_item(&hit, plain_snippet(""), None, None, None, &render_ctx);
         let backend = TestBackend::new(32, 2);
